@@ -2,7 +2,12 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb, withRetry } from "../db";
-import { consultationSlots, sales, users } from "../../drizzle/schema";
+import {
+  auditLogs,
+  consultationSlots,
+  sales,
+  users,
+} from "../../drizzle/schema";
 import { eq, and, gte, ne, asc, desc, lt } from "drizzle-orm";
 import { notifyOwner } from "../_core/notification";
 
@@ -535,15 +540,35 @@ export const consultationSlotsRouter = router({
         });
       }
 
-      await withRetry(() =>
-        db.insert(consultationSlots).values({
-          consultationDate: input.consultationDate as any,
-          consultationTime: input.consultationTime,
-          sold: false,
-          status: "pendente",
-          createdBy: ctx.user.id,
-        })
-      );
+      const values = {
+        consultationDate: input.consultationDate,
+        consultationTime: input.consultationTime,
+        sold: false,
+        status: "pendente" as const,
+        createdBy: ctx.user.id,
+      };
+      if (ctx.user.role === "admin") {
+        await db.transaction(async tx => {
+          const [slot] = await tx
+            .insert(consultationSlots)
+            .values(values)
+            .returning({ id: consultationSlots.id });
+          await tx.insert(auditLogs).values({
+            userId: ctx.user.id,
+            userName:
+              ctx.user.displayName ||
+              ctx.user.name ||
+              ctx.user.username ||
+              "Admin",
+            action: "Abriu Horário de Consulta",
+            details: JSON.stringify({ ...input, slotId: slot.id }),
+            ipAddress: ctx.ipAddress,
+            userAgent: ctx.userAgent,
+          });
+        });
+      } else {
+        await withRetry(() => db.insert(consultationSlots).values(values));
+      }
       return { success: true };
     }),
 

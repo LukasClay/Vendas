@@ -37,7 +37,11 @@ export const productsRouter = router({
         userId: ctx.user.id,
         userName,
         action: "Restaurou Trabalho",
-        details: JSON.stringify({ productId: input.id, name: product?.name }),
+        details: JSON.stringify({
+          name: product?.name,
+          categories: product?.allowedCategories,
+          productId: input.id,
+        }),
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
       });
@@ -68,9 +72,26 @@ export const productsRouter = router({
       const existingDeleted = await findDeletedProductByName(input.name.trim());
       if (existingDeleted) {
         await restoreProduct(existingDeleted.id);
+        await createAuditLog({
+          userId: ctx.user.id,
+          userName:
+            ctx.user.displayName ||
+            ctx.user.name ||
+            ctx.user.username ||
+            "Admin",
+          action: "Restaurou Trabalho",
+          details: JSON.stringify({
+            name: existingDeleted.name,
+            productId: existingDeleted.id,
+            categories: existingDeleted.allowedCategories,
+            origem: "Recadastro",
+          }),
+          ipAddress: ctx.ipAddress,
+          userAgent: ctx.userAgent,
+        });
         return { success: true, restored: true };
       }
-      await createProduct({
+      const created = await createProduct({
         name: input.name,
         description: input.description ?? null,
         active: true,
@@ -84,6 +105,7 @@ export const productsRouter = router({
         action: "Criou Trabalho",
         details: JSON.stringify({
           name: input.name,
+          productId: created.id,
           categories: input.allowedCategories,
         }),
         ipAddress: ctx.ipAddress,
@@ -123,7 +145,19 @@ export const productsRouter = router({
         userId: ctx.user.id,
         userName,
         action: "Alterou Trabalho",
-        details: JSON.stringify({ productId: id, changes: data }),
+        details: JSON.stringify({
+          name: data.name ?? product?.name,
+          productId: id,
+          previous:
+            product &&
+            Object.fromEntries(
+              Object.keys(data).map(key => [
+                key,
+                product[key as keyof typeof data],
+              ])
+            ),
+          changes: data,
+        }),
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
       });
@@ -149,7 +183,11 @@ export const productsRouter = router({
         userId: ctx.user.id,
         userName,
         action: "Excluiu Trabalho",
-        details: JSON.stringify({ productId: input.id, name: product?.name }),
+        details: JSON.stringify({
+          name: product?.name,
+          categories: product?.allowedCategories,
+          productId: input.id,
+        }),
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
       });

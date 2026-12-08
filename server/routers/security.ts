@@ -112,6 +112,11 @@ export const securityRouter = router({
         .object({
           userId: z.number().optional(),
           action: z.string().optional(),
+          exactAction: z.string().max(128).optional(),
+          actor: z.string().trim().max(256).optional(),
+          search: z.string().trim().max(256).optional(),
+          from: z.date().optional(),
+          until: z.date().optional(),
           limit: z.number().min(1).max(500).default(50),
           offset: z.number().min(0).default(0),
         })
@@ -121,6 +126,11 @@ export const securityRouter = router({
       return getAuditLogs({
         userId: input?.userId,
         action: input?.action,
+        exactAction: input?.exactAction,
+        actor: input?.actor,
+        search: input?.search,
+        from: input?.from,
+        until: input?.until,
         excludeActions: getHiddenAuditLogActions(ctx.user),
         limit: input?.limit ?? 50,
         offset: input?.offset ?? 0,

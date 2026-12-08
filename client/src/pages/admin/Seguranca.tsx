@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import {
   Shield,
   Monitor,
-  Search,
   Loader2,
   History,
   LogOut,
@@ -507,6 +506,7 @@ const ACTION_COLORS: Record<string, string> = {
   "Excluiu Venda": "#ef4444",
   "Restaurou Venda": "#8b5cf6",
   "Deletou Venda Permanentemente": "#dc2626",
+  "Abriu Horário de Consulta": "#22c55e",
   "Criou Trabalho": "#3b82f6",
   "Alterou Trabalho": "#f59e0b",
   "Excluiu Trabalho": "#ef4444",
@@ -531,6 +531,14 @@ const DETAIL_LABELS: Record<string, string> = {
   rememberMe: "Lembrar-me",
   changes: "Alterações",
   categories: "Categorias",
+  allowedCategories: "Categorias",
+  description: "Descrição",
+  active: "Ativo",
+  previous: "Antes da edição",
+  consultationDate: "Data da consulta",
+  consultationTime: "Horário da consulta",
+  slotId: "ID do horário",
+  origem: "Origem",
   targetUserId: "ID do Funcionário",
   deletedUserId: "ID do Excluído",
   sessionId: "ID da Sessão",
@@ -552,7 +560,17 @@ function formatDetailValue(key: string, value: unknown): string {
     };
     return roles[String(value)] ?? String(value);
   }
-  if (typeof value === "object") return JSON.stringify(value, null, 2);
+  if (Array.isArray(value)) return value.join(", ");
+  if (typeof value === "boolean") return value ? "Sim" : "Não";
+  if (key === "consultationDate" && typeof value === "string")
+    return value.split("-").reverse().join("/");
+  if (typeof value === "object")
+    return Object.entries(value)
+      .map(
+        ([field, item]) =>
+          `${DETAIL_LABELS[field] ?? field}: ${formatDetailValue(field, item)}`
+      )
+      .join(" · ");
   return String(value);
 }
 
@@ -567,6 +585,7 @@ function LogDetailPanel({
   let parsed: Record<string, unknown> = {};
   try {
     parsed = JSON.parse(details);
+    if (!parsed || typeof parsed !== "object") throw new Error();
   } catch {
     return (
       <p className="text-xs" style={{ color: "var(--muted-foreground)" }}>
@@ -601,34 +620,55 @@ function LogDetailPanel({
   );
 }
 
+const emptyAuditFilters = {
+  search: "",
+  actor: "",
+  exactAction: "",
+  from: "",
+  to: "",
+};
+
+function auditDateBoundary(value: string, nextDay = false) {
+  if (!value) return undefined;
+  const date = new Date(value + "T00:00:00");
+  if (nextDay) date.setDate(date.getDate() + 1);
+  return date;
+}
+
 function AuditLogsTab() {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
-  const [searchTerm, setSearchTerm] = useState("");
+  const [draft, setDraft] = useState(emptyAuditFilters);
+  const [filters, setFilters] = useState(emptyAuditFilters);
+  function applyFilters(next: typeof filters) {
+    setFilters(next);
+    setPage(0);
+    setExpandedId(null);
+  }
   const [page, setPage] = useState(0);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const PAGE_SIZE = 50;
 
   const {
     data: allLogs = [],
+    isError,
     isLoading,
     isFetching,
     refetch,
   } = trpc.security.getAuditLogs.useQuery(
-    { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
+    {
+      limit: PAGE_SIZE + 1,
+      offset: page * PAGE_SIZE,
+      search: filters.search || undefined,
+      actor: filters.actor || undefined,
+      exactAction: filters.exactAction || undefined,
+      from: auditDateBoundary(filters.from),
+      until: auditDateBoundary(filters.to, true),
+    },
     { staleTime: 30_000 }
   );
 
-  const logs = useMemo(() => {
-    if (!searchTerm.trim()) return allLogs;
-    const term = searchTerm.toLowerCase();
-    return (allLogs as AuditLogEntry[]).filter(
-      log =>
-        log.action.toLowerCase().includes(term) ||
-        (log.userName ?? "").toLowerCase().includes(term)
-    );
-  }, [allLogs, searchTerm]);
-
+  const logs = allLogs.slice(0, PAGE_SIZE);
   const toggleExpand = (id: number) =>
     setExpandedId(prev => (prev === id ? null : id));
 
@@ -646,31 +686,95 @@ function AuditLogsTab() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[200px] max-w-xs">
-          <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4"
-            style={{ color: "var(--muted-foreground)" }}
-          />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            placeholder="Filtrar por ação ou usuário..."
-            className="w-full pl-9 pr-4 py-2.5 rounded-xl border text-sm"
-            style={{
-              background: isDark ? "var(--input)" : "#f9fafb",
-              borderColor: "var(--border)",
-              color: "var(--foreground)",
-              fontSize: "16px",
+        <form
+          className="flex w-full flex-wrap items-end gap-3"
+          onSubmit={e => {
+            e.preventDefault();
+            applyFilters(draft);
+          }}
+        >
+          <label className="grid gap-1 text-xs">
+            Busca no histórico
+            <input
+              className="rounded-lg border bg-background px-3 py-2 text-sm"
+              placeholder="Ação, usuário ou detalhe"
+              maxLength={256}
+              value={draft.search}
+              onChange={e => setDraft({ ...draft, search: e.target.value })}
+            />
+          </label>
+          <label className="grid gap-1 text-xs">
+            Responsável
+            <input
+              className="rounded-lg border bg-background px-3 py-2 text-sm"
+              placeholder="Nome do usuário"
+              maxLength={256}
+              value={draft.actor}
+              onChange={e => setDraft({ ...draft, actor: e.target.value })}
+            />
+          </label>
+          <label className="grid gap-1 text-xs">
+            Ação
+            <select
+              className="rounded-lg border bg-background px-3 py-2 text-sm"
+              value={draft.exactAction}
+              onChange={e =>
+                setDraft({ ...draft, exactAction: e.target.value })
+              }
+            >
+              <option value="">Todas as ações</option>
+              {Object.keys(ACTION_COLORS)
+                .sort((a, b) => a.localeCompare(b, "pt-BR"))
+                .map(action => (
+                  <option key={action} value={action}>
+                    {action}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="grid gap-1 text-xs">
+            De
+            <input
+              type="date"
+              className="rounded-lg border bg-background px-3 py-2 text-sm"
+              max={draft.to || undefined}
+              value={draft.from}
+              onChange={e => setDraft({ ...draft, from: e.target.value })}
+            />
+          </label>
+          <label className="grid gap-1 text-xs">
+            Até
+            <input
+              type="date"
+              className="rounded-lg border bg-background px-3 py-2 text-sm"
+              min={draft.from || undefined}
+              value={draft.to}
+              onChange={e => setDraft({ ...draft, to: e.target.value })}
+            />
+          </label>
+          <button
+            type="submit"
+            className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground"
+          >
+            Aplicar filtros
+          </button>
+          <button
+            type="button"
+            className="px-3 py-2 text-sm"
+            onClick={() => {
+              setDraft(emptyAuditFilters);
+              applyFilters(emptyAuditFilters);
             }}
-          />
-        </div>
+          >
+            Limpar
+          </button>
+        </form>
         <div
           className="flex items-center gap-1 text-xs"
           style={{ color: "var(--muted-foreground)" }}
         >
           <Filter className="w-3.5 h-3.5" />
-          <span>{logs.length} registros</span>
+          <span>{logs.length} registros nesta página</span>
         </div>
         <button
           onClick={() => refetch()}
@@ -689,7 +793,11 @@ function AuditLogsTab() {
         </button>
       </div>
 
-      {logs.length === 0 ? (
+      {isError ? (
+        <p role="alert" className="py-8 text-center text-sm">
+          Falha ao carregar o histórico. Use Recarregar para tentar novamente.
+        </p>
+      ) : logs.length === 0 ? (
         <div
           className="text-center py-12 rounded-xl border"
           style={{
@@ -702,7 +810,7 @@ function AuditLogsTab() {
             style={{ color: "var(--muted-foreground)", opacity: 0.4 }}
           />
           <p className="text-sm" style={{ color: "var(--muted-foreground)" }}>
-            {searchTerm
+            {Object.values(filters).some(Boolean)
               ? "Nenhum registro encontrado para este filtro"
               : "Nenhum registro de atividade"}
           </p>
@@ -956,7 +1064,7 @@ function AuditLogsTab() {
                 setPage(p => p + 1);
                 setExpandedId(null);
               }}
-              disabled={allLogs.length < PAGE_SIZE}
+              disabled={allLogs.length <= PAGE_SIZE}
               className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold border disabled:opacity-30"
               style={{
                 borderColor: "var(--border)",

@@ -4,6 +4,9 @@ import {
   desc,
   eq,
   gt,
+  ilike,
+  gte,
+  lt,
   isNotNull,
   isNull,
   like,
@@ -551,7 +554,10 @@ export async function findActiveProductByName(name: string) {
 export async function createProduct(data: InsertProduct) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  const result = await db.insert(products).values(data);
+  const [result] = await db
+    .insert(products)
+    .values(data)
+    .returning({ id: products.id });
   return result;
 }
 
@@ -1711,6 +1717,11 @@ export async function getAuditLogs(
   filters: {
     userId?: number;
     action?: string;
+    exactAction?: string;
+    actor?: string;
+    search?: string;
+    from?: Date;
+    until?: Date;
     excludeActions?: string[];
     limit?: number;
     offset?: number;
@@ -1726,6 +1737,24 @@ export async function getAuditLogs(
       sql`${auditLogs.action} LIKE ${"%" + escaped + "%"} ESCAPE '\\'`
     );
   }
+  const contains = (value: string) =>
+    "%" + value.replace(/[%_\\]/g, "\\$&") + "%";
+  if (filters.exactAction)
+    conditions.push(eq(auditLogs.action, filters.exactAction));
+  if (filters.actor)
+    conditions.push(ilike(auditLogs.userName, contains(filters.actor)));
+  if (filters.search) {
+    const pattern = contains(filters.search);
+    conditions.push(
+      or(
+        ilike(auditLogs.action, pattern),
+        ilike(auditLogs.userName, pattern),
+        ilike(auditLogs.details, pattern)
+      )!
+    );
+  }
+  if (filters.from) conditions.push(gte(auditLogs.createdAt, filters.from));
+  if (filters.until) conditions.push(lt(auditLogs.createdAt, filters.until));
   for (const excludedAction of filters.excludeActions ?? []) {
     conditions.push(ne(auditLogs.action, excludedAction));
   }
@@ -1736,7 +1765,7 @@ export async function getAuditLogs(
     conditions.length > 0 ? base.where(and(...conditions)) : base;
 
   return filtered
-    .orderBy(desc(auditLogs.createdAt))
+    .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(filters.limit ?? 100)
     .offset(filters.offset ?? 0);
 }
